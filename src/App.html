@@ -1,0 +1,863 @@
+<script>
+(() => {
+'use strict';
+
+/* ---------- Alat bantu ---------- */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const tanda = n => (n < 0 ? '−' : '');
+const angka = (n, des = 0) => Math.abs(Number(n) || 0).toLocaleString('id-ID', { maximumFractionDigits: des });
+const rp = n => tanda(n) + 'Rp' + angka(Math.round(Number(n) || 0));
+const digit = s => String(s ?? '').replace(/\D/g, '');
+const NAMA_SD = { pcs: 'pcs', gram: 'gram', ml: 'ml', rupiah: 'rupiah' };
+
+/*
+ * Teks dari pengguna tidak pernah dirakit sebagai HTML (CLAUDE.md).
+ * html`` hanya mem-parse bagian tetap milik kode. Setiap ${nilai} di antara tag menjadi node teks,
+ * sama dengan textContent; di dalam tag (nilai atribut) diberi escape. Node dan array node disisipkan apa adanya.
+ * Markup tetap milik kode, seperti ikon SVG, ditandai dengan aman().
+ */
+const AMAN = Symbol('aman');
+const aman = s => ({ [AMAN]: String(s) });
+const escAtribut = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+function keNode(v) {
+  if (v instanceof Node) return v;
+  if (Array.isArray(v)) {
+    const f = document.createDocumentFragment();
+    v.forEach(x => f.append(keNode(x)));
+    return f;
+  }
+  return document.createTextNode(v === null || v === undefined || v === false ? '' : String(v));
+}
+function html(bagian, ...nilai) {
+  let src = '';
+  const sisip = [];
+  bagian.forEach((b, i) => {
+    src += b;
+    if (i === nilai.length) return;
+    const v = nilai[i];
+    if (v && v[AMAN] !== undefined) src += v[AMAN];
+    else if (src.lastIndexOf('<') > src.lastIndexOf('>')) src += escAtribut(v);
+    else { src += '<!--' + sisip.length + '-->'; sisip.push(v); }
+  });
+  const t = document.createElement('template');
+  t.innerHTML = src;
+  const jalan = document.createTreeWalker(t.content, NodeFilter.SHOW_COMMENT);
+  const penanda = [];
+  while (jalan.nextNode()) penanda.push(jalan.currentNode);
+  penanda.forEach(c => c.replaceWith(keNode(sisip[Number(c.data)])));
+  return t.content;
+}
+const isi = (el, ...anak) => el.replaceChildren(...anak);
+
+// Stok disimpan dalam satuan terkecil; tampil sebagai 250 g, 1,5 kg, 24 pcs.
+function jumlah(n, sd) {
+  n = Number(n) || 0;
+  if (sd === 'rupiah') return rp(n);
+  if (sd === 'gram') return tanda(n) + (Math.abs(n) >= 1000 ? angka(n / 1000, 2) + ' kg' : angka(n) + ' g');
+  if (sd === 'ml') return tanda(n) + (Math.abs(n) >= 1000 ? angka(n / 1000, 2) + ' l' : angka(n) + ' ml');
+  return tanda(n) + angka(n, 2) + ' pcs';
+}
+
+const pill = (teks, jenis) => html`<span class="pill pill-${jenis}">${teks}</span>`;
+const STATUS = { tersedia: ['Tersedia', 'ok'], menipis: ['Menipis', 'warn'], habis: ['Habis', 'bad'] };
+const pillStatus = s => pill(...STATUS[s]);
+
+/* Ikon garis dari keluarga Lucide */
+const IKON = {
+  beranda: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  kasir: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
+  kasbon: '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+  kas: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  barang: '<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7"/><path d="m7.5 4.27 9 5.15"/>',
+  hitung: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 7v10"/><path d="M12 7v10"/><path d="M17 7v10"/>',
+  bkeluar: '<path d="M16 16h6"/><path d="M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"/><path d="m7.5 4.27 9 5.15"/><path d="M3.29 7 12 12l8.71-5"/><path d="M12 22V12"/>',
+  masuk: '<path d="M16 16h6"/><path d="M19 13v6"/><path d="M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"/><path d="m7.5 4.27 9 5.15"/><path d="M3.29 7 12 12l8.71-5"/><path d="M12 22V12"/>',
+  belanja: '<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>',
+  setuju: '<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>',
+  laporan: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  pengguna: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  pengaturan: '<path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/>',
+  keluar: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+  lainnya: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  kamera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+  cari: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  tambah: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  tutup: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  hapus: '<path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/>',
+  struk: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/>',
+};
+const ic = n => aman(`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IKON[n]}</svg>`);
+
+/* ---------- Menu per peran (DESIGN.md bagian 5) ---------- */
+const MENU = {
+  beranda: { label: 'Beranda' },
+  kasir: { label: 'Kasir' },
+  kasbon: { label: 'Kasbon', nanti: 'Kasbon pelanggan dibuat di tahap 3, bersama belanja ke supplier.' },
+  kas: { label: 'Kas', labelPenjaga: 'Buka/Tutup Kas', nanti: 'Buka dan tutup kas dibuat di tahap 4, bersama laporan.' },
+  barang: { label: 'Data Barang', pendek: 'Stok' },
+  hitung: { label: 'Hitung Stok' },
+  bkeluar: { label: 'Barang Keluar', nanti: 'Pencatatan barang rusak atau dipakai sendiri dibuat di tahap 2.' },
+  belanja: { label: 'Belanja', nanti: 'Belanja ke supplier dibuat di tahap 3.' },
+  masuk: { label: 'Barang Masuk', nanti: 'Pencatatan barang masuk dibuat di tahap 3.' },
+  setuju: { label: 'Persetujuan', nanti: 'Persetujuan selisih stok dibuat di tahap 2, bersama hitung stok.' },
+  laporan: { label: 'Laporan', nanti: 'Laporan laba dan stok dibuat di tahap 4.' },
+  pengguna: { label: 'Pengguna' },
+  pengaturan: { label: 'Pengaturan', nanti: 'Untuk sementara, nama warung diubah di sheet Pengaturan, baris nama_warung.' },
+};
+const NAV = {
+  pemilik: {
+    awal: 'beranda',
+    grup: [['Harian', ['beranda', 'kasir', 'kasbon', 'kas']], ['Barang', ['barang', 'hitung', 'bkeluar', 'belanja']], ['Pemilik', ['setuju', 'laporan', 'pengguna', 'pengaturan']]],
+    bawah: ['beranda', 'kasir', 'barang', 'setuju'],
+  },
+  penjaga: {
+    awal: 'kasir',
+    grup: [['Harian', ['kasir', 'hitung', 'masuk', 'kasbon']], ['Lainnya', ['bkeluar', 'kas']]],
+    bawah: ['kasir', 'hitung', 'masuk', 'kasbon'],
+  },
+};
+const label = k => (S.pengguna && S.pengguna.peran === 'penjaga' && MENU[k].labelPenjaga) || MENU[k].label;
+
+/* ---------- Keadaan dan server ---------- */
+const app = $('#app');
+const S = { token: null, pengguna: null, warung: app.dataset.warung || 'Warung Kelontong', barang: null, layar: null, tombolPin: null };
+const KUNCI_SESI = 'warung_sesi';
+const inisial = () => (S.warung.trim()[0] || 'W').toUpperCase();
+
+// Server selalu menjawab { ok, data } atau { ok: false, pesan }.
+function api(action, data) {
+  return new Promise((ok, gagal) => {
+    google.script.run
+      .withSuccessHandler(r => {
+        if (r && r.ok) return ok(r.data);
+        // Layar diganti ke Masuk; janji ini sengaja dibiarkan menggantung karena layar lamanya sudah hilang.
+        if (r && r.sesiHabis) return layarMasuk(r.pesan);
+        gagal(new Error((r && r.pesan) || 'Jawaban server tidak dikenali. Coba lagi.'));
+      })
+      .withFailureHandler(() => gagal(new Error('Tidak tersambung ke server. Periksa internet, lalu coba lagi.')))
+      .api({ token: S.token, action, data });
+  });
+}
+
+function simpanSesi() {
+  try { sessionStorage.setItem(KUNCI_SESI, JSON.stringify({ token: S.token, pengguna: S.pengguna, warung: S.warung })); } catch (e) {}
+}
+
+async function muatBarang(segar) {
+  if (!S.barang || segar) S.barang = await api('barangList');
+  return S.barang;
+}
+
+/* ---------- Komponen kecil ---------- */
+const kerangka = (n = 3) => html`<div class="stack">${Array.from({ length: n }, () =>
+  html`<div class="skel-card"><div class="skel" style="width:40%"></div><div class="skel" style="height:28px;width:65%"></div></div>`)}</div>`;
+
+function gagalMuat(el, e, ulang) {
+  isi(el, html`<div class="card empty narrow"><p>${e.message}</p><button type="button" class="btn btn-neutral">Coba Lagi</button></div>`);
+  $('button', el).onclick = ulang;
+}
+
+let jedaKabar;
+function kabar(teks) {
+  const t = $('#toast');
+  if (!t) return;
+  t.textContent = teks;
+  t.classList.add('show');
+  clearTimeout(jedaKabar);
+  jedaKabar = setTimeout(() => t.classList.remove('show'), 3000);
+}
+
+// Panel dari bawah di HP, dialog di tengah di laptop. Klik latar, Esc, atau [data-close] menutupnya.
+function dialog(judul, konten) {
+  const d = document.createElement('dialog');
+  d.className = 'sheet';
+  d.setAttribute('aria-label', judul);
+  d.append(html`<div class="sheet-in">
+    <div class="sheet-head"><h2>${judul}</h2><button type="button" class="icon-btn plain" data-close aria-label="Tutup">${ic('tutup')}</button></div>
+    <div class="sheet-body">${konten}</div></div>`);
+  document.body.append(d);
+  d.addEventListener('click', e => {
+    if (e.target === d || e.target.closest('[data-close],[data-go],[data-act]')) d.close();
+  });
+  d.addEventListener('close', () => d.remove());
+  d.showModal();
+  return d;
+}
+
+/* ---------- Foto barcode (PRD ST-9) ---------- */
+// Kamera langsung diblokir Apps Script, jadi memakai foto. Chrome Android punya pembaca bawaan;
+// browser lain memuat pembaca cadangan dari CDN saat pertama dipakai.
+const PEMBACA_CADANGAN = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.6/+esm';
+const FORMAT = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'];
+const BELUM_TERBACA = 'Barcode belum terbaca. Dekatkan HP dan pastikan tidak silau.';
+let pendeteksi = null;
+
+async function bacaBarcode(file) {
+  if (!pendeteksi) {
+    let D = window.BarcodeDetector;
+    const bawaan = D ? await D.getSupportedFormats() : [];
+    if (!bawaan.length) {
+      try {
+        D = (await import(PEMBACA_CADANGAN)).BarcodeDetector;
+      } catch (e) {
+        throw new Error('Pembaca barcode tidak bisa dimuat. Periksa internet, lalu coba lagi.');
+      }
+    }
+    pendeteksi = new D({ formats: bawaan.length ? FORMAT.filter(f => bawaan.includes(f)) : FORMAT });
+  }
+  const gambar = await createImageBitmap(file);
+  const skala = Math.min(1, 1600 / Math.max(gambar.width, gambar.height));
+  const kanvas = document.createElement('canvas');
+  kanvas.width = Math.round(gambar.width * skala);
+  kanvas.height = Math.round(gambar.height * skala);
+  kanvas.getContext('2d').drawImage(gambar, 0, 0, kanvas.width, kanvas.height);
+  const hasil = await pendeteksi.detect(kanvas);
+  return hasil.length ? hasil[0].rawValue : '';
+}
+
+// Harus dipanggil langsung dari klik, supaya browser mau membuka kamera. Hasil '' berarti batal memotret.
+function fotoBarcode() {
+  return new Promise((ok, gagal) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = 'image/*';
+    inp.setAttribute('capture', 'environment');
+    inp.hidden = true;
+    document.body.append(inp);
+    inp.addEventListener('cancel', () => { inp.remove(); ok(''); });
+    inp.addEventListener('change', async () => {
+      inp.remove();
+      if (!inp.files[0]) return ok('');
+      try {
+        const kode = await bacaBarcode(inp.files[0]);
+        kode ? ok(kode) : gagal(new Error(BELUM_TERBACA));
+      } catch (e) {
+        gagal(e.message.startsWith('Pembaca') ? e : new Error(BELUM_TERBACA));
+      }
+    });
+    inp.click();
+  });
+}
+
+/* ---------- Daftar barang ---------- */
+const kecil = s => String(s).toLowerCase();
+function saring(list, q) {
+  q = kecil(q.trim());
+  if (!q) return list;
+  return list.filter(b => kecil(b.nama).includes(q) || kecil(b.kategori).includes(q) || b.satuan.some(s => s.barcode && s.barcode.includes(q)));
+}
+function cariBarcode(kode) {
+  for (const b of S.barang) if (b.satuan.some(s => s.barcode === kode)) return b;
+  return null;
+}
+const teksSatuan = b => b.satuan.map(s => (b.satuan_dasar === 'pcs' && s.isi > 1 ? s.nama + ' isi ' + s.isi : s.nama)).join(', ');
+
+// Pemilik melihat angka stok; penjaga hanya statusnya (server tidak mengirim angkanya).
+function sisiStok(b) {
+  if (!('stok' in b)) return pillStatus(b.status);
+  if (b.status === 'tersedia') return html`<span class="row-sub num">${jumlah(b.stok, b.satuan_dasar)}</span>`;
+  if (b.status === 'habis') return pill(b.stok < 0 ? jumlah(b.stok, b.satuan_dasar) + ', habis' : 'Habis', 'bad');
+  return pill(jumlah(b.stok, b.satuan_dasar) + ', menipis', 'warn');
+}
+
+function barisBarang(b) {
+  const s0 = b.satuan[0];
+  return html`<li><div class="row" data-id="${b.id}">
+    <div class="row-main"><span class="row-name">${b.nama}</span><span class="row-sub">${teksSatuan(b)}</span></div>
+    <div class="row-side">${s0 ? html`<span class="row-price num">${rp(s0.harga)}</span>` : ''}${sisiStok(b)}</div>
+  </div></li>`;
+}
+
+/* ---------- Layar Masuk ---------- */
+async function layarMasuk(pesan = '') {
+  S.token = null;
+  S.pengguna = null;
+  S.barang = null;
+  try { sessionStorage.removeItem(KUNCI_SESI); } catch (e) {}
+  $$('dialog').forEach(d => d.close());
+  document.body.dataset.layar = 'masuk';
+  isi(app, html`<main class="login"><div class="login-in">
+    <div class="brand"><div class="logo" aria-hidden="true">${inisial()}</div><h1 id="namaWarung">${S.warung}</h1></div>
+    <div class="card" id="kartuMasuk"><div class="skel" style="height:48px"></div><div class="skel" style="height:280px"></div></div>
+  </div></main>`);
+  const kartu = $('#kartuMasuk');
+
+  let data;
+  try {
+    data = await api('daftarMasuk');
+  } catch (e) {
+    return gagalMuat(kartu, e, () => layarMasuk(pesan));
+  }
+  S.warung = data.warung;
+  $('#namaWarung').textContent = S.warung;
+  if (!data.pengguna.length) {
+    isi(kartu, html`<p>Belum ada pengguna. Jalankan fungsi setup di editor Apps Script.</p>`);
+    return;
+  }
+
+  let terakhir = '';
+  try { terakhir = localStorage.getItem('warung_nama') || ''; } catch (e) {}
+  let dipilih = data.pengguna.length === 1 ? data.pengguna[0].id : (data.pengguna.some(u => u.id === terakhir) ? terakhir : '');
+
+  isi(kartu, html`
+    <div>
+      <p class="label" id="lblNama">Pilih nama</p>
+      <div class="names" role="group" aria-labelledby="lblNama">${data.pengguna.map(u =>
+        html`<button type="button" class="name" data-id="${u.id}" aria-pressed="${u.id === dipilih}">${u.nama}</button>`)}</div>
+    </div>
+    <div>
+      <p class="label" id="lblPin">PIN 6 angka</p>
+      <div class="dots" aria-hidden="true">${aman('<i></i>'.repeat(6))}</div>
+      <p class="pin-msg" id="pesanPin" role="status" aria-live="polite"></p>
+    </div>
+    <div class="keypad" role="group" aria-labelledby="lblPin">
+      ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => html`<button type="button" class="key" data-k="${n}">${n}</button>`)}
+      <span></span>
+      <button type="button" class="key" data-k="0">0</button>
+      <button type="button" class="key" data-k="hapus" aria-label="Hapus satu angka">${ic('hapus')}</button>
+    </div>`);
+
+  const pesanPin = $('#pesanPin');
+  let pin = '';
+  let sibuk = false;
+  const gambar = () => $$('.dots i', kartu).forEach((d, i) => d.classList.toggle('on', i < pin.length));
+  const tulis = (t, buruk) => { pesanPin.textContent = t; pesanPin.classList.toggle('bad', !!buruk); };
+  if (pesan) tulis(pesan, true);
+
+  async function tekan(k) {
+    if (sibuk) return;
+    if (k === 'hapus') { pin = pin.slice(0, -1); return gambar(); }
+    if (!dipilih) return tulis('Pilih nama dulu.', true);
+    if (pin.length >= 6) return;
+    pin += k;
+    gambar();
+    if (pin.length < 6) return;
+    sibuk = true;
+    $$('.key', kartu).forEach(b => { b.disabled = true; });
+    tulis('Memeriksa PIN…');
+    try {
+      const r = await api('masuk', { id: dipilih, pin });
+      Object.assign(S, { token: r.token, pengguna: r.pengguna, warung: r.warung });
+      simpanSesi();
+      try { localStorage.setItem('warung_nama', dipilih); } catch (e) {}
+      layarAplikasi();
+    } catch (e) {
+      pin = '';
+      gambar();
+      tulis(e.message, true);
+      sibuk = false;
+      $$('.key', kartu).forEach(b => { b.disabled = false; });
+    }
+  }
+  S.tombolPin = tekan;
+
+  kartu.addEventListener('click', e => {
+    const n = e.target.closest('.name');
+    if (n) {
+      dipilih = n.dataset.id;
+      $$('.name', kartu).forEach(b => b.setAttribute('aria-pressed', b === n));
+      pin = '';
+      gambar();
+      return tulis('');
+    }
+    const k = e.target.closest('.key');
+    if (k) tekan(k.dataset.k);
+  });
+}
+
+// PIN juga bisa diketik dari papan ketik laptop.
+document.addEventListener('keydown', e => {
+  if (document.body.dataset.layar !== 'masuk' || !S.tombolPin || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (/^\d$/.test(e.key)) S.tombolPin(e.key);
+  else if (e.key === 'Backspace') S.tombolPin('hapus');
+});
+
+/* ---------- Kerangka aplikasi ---------- */
+function layarAplikasi() {
+  document.body.dataset.layar = 'aplikasi';
+  S.tombolPin = null;
+  const nav = NAV[S.pengguna.peran];
+  const tombol = (k, bawah) => html`<button type="button" class="nav-item" data-go="${k}">${ic(k)}<span>${(bawah && MENU[k].pendek) || label(k)}</span>${
+    k === 'setuju' ? html`<i class="badge" hidden></i>` : ''}</button>`;
+  isi(app, html`
+    <aside class="sidebar">
+      <div class="brand"><div class="logo" aria-hidden="true">${inisial()}</div><span class="brand-name">${S.warung}</span></div>
+      <nav aria-label="Menu utama">${nav.grup.map(([judul, daftar]) =>
+        html`<div class="nav-group"><p class="nav-title">${judul}</p>${daftar.map(k => tombol(k))}</div>`)}</nav>
+      <div class="me">
+        <p class="me-name">${S.pengguna.nama}<small>${S.pengguna.peran === 'pemilik' ? 'Pemilik' : 'Penjaga'}</small></p>
+        <button type="button" class="nav-item" data-act="keluar">${ic('keluar')}<span>Keluar</span></button>
+      </div>
+    </aside>
+    <main class="main" id="main" tabindex="-1">
+      <header class="topbar"><h1 id="judul"></h1><div id="aksi"></div></header>
+      <div id="isi"></div>
+    </main>
+    <nav class="bottomnav" aria-label="Menu utama">${nav.bawah.map(k => tombol(k, true))}
+      <button type="button" class="nav-item" data-act="lainnya">${ic('lainnya')}<span>Lainnya</span></button></nav>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>`);
+  buka(nav.awal);
+}
+
+function buka(k) {
+  S.layar = k;
+  const bawah = NAV[S.pengguna.peran].bawah;
+  $$('.nav-item').forEach(b => {
+    const aktif = b.dataset.go === k || (b.dataset.act === 'lainnya' && !bawah.includes(k));
+    aktif ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  });
+  $('#judul').textContent = label(k);
+  isi($('#aksi'));
+  // Wadah baru setiap pindah menu, supaya data yang telat datang tidak tampil di menu lain.
+  const el = document.createElement('div');
+  isi($('#isi'), el);
+  (LAYAR[k] || layarNanti)(el, k);
+  window.scrollTo(0, 0);
+}
+
+const AKSI = {
+  keluar() {
+    api('keluar').catch(() => {});
+    layarMasuk();
+  },
+  lainnya() {
+    const nav = NAV[S.pengguna.peran];
+    const sisa = nav.grup.flatMap(g => g[1]).filter(k => !nav.bawah.includes(k));
+    dialog('Menu lainnya', html`<ul class="rows">
+      ${sisa.map(k => html`<li><button type="button" class="row" data-go="${k}"><span class="row-ic">${ic(k)}${label(k)}</span></button></li>`)}
+      <li><button type="button" class="row" data-act="keluar"><span class="row-ic">${ic('keluar')}Keluar</span></button></li>
+    </ul>`);
+  },
+};
+
+document.addEventListener('click', e => {
+  const go = e.target.closest('[data-go]');
+  if (go && S.pengguna) return buka(go.dataset.go);
+  const act = e.target.closest('[data-act]');
+  if (act && AKSI[act.dataset.act]) AKSI[act.dataset.act]();
+});
+
+const aturLencana = n => $$('.badge').forEach(b => { b.hidden = !n; b.textContent = n; });
+
+/* ---------- Beranda pemilik ---------- */
+async function layarBeranda(el) {
+  isi(el, kerangka(3));
+  let d;
+  try {
+    d = await api('beranda');
+  } catch (e) {
+    return gagalMuat(el, e, () => buka('beranda'));
+  }
+  const t = d.tindakan;
+  aturLencana(t.selisih + t.keluar + t.batal);
+  const tugas = [
+    ['selisih', 'Selisih stok', 'setuju'],
+    ['keluar', 'Barang keluar', 'setuju'],
+    ['batal', 'Permintaan pembatalan', 'setuju'],
+    ['harga', 'Belanja menunggu harga', 'belanja'],
+  ].filter(([k]) => t[k]);
+
+  isi(el, html`<div class="home">
+    <section class="card tindakan" aria-labelledby="hTindakan">
+      <h2 class="card-title" id="hTindakan">Perlu tindakan</h2>
+      ${tugas.length
+        ? html`<ul class="rows">${tugas.map(([k, teks, ke]) =>
+          html`<li><button type="button" class="row" data-go="${ke}"><span class="row-name">${teks}</span>${pill(t[k] + ' menunggu', 'warn')}</button></li>`)}</ul>`
+        : html`<p class="muted">Tidak ada yang menunggu persetujuan.</p>`}
+    </section>
+    <section class="stats" aria-label="Ringkasan hari ini">
+      <article class="card stat stat-primary">
+        <span class="stat-icon">${ic('kasir')}</span>
+        <p class="stat-label">Penjualan hari ini</p>
+        <p class="stat-value num">${rp(d.penjualan)}</p>
+      </article>
+      <article class="card stat">
+        <span class="stat-icon">${ic('struk')}</span>
+        <p class="stat-label">Transaksi hari ini</p>
+        <p class="stat-value num">${angka(d.transaksi)}</p>
+      </article>
+    </section>
+    <section class="card menipis" aria-labelledby="hMenipis">
+      <h2 class="card-title" id="hMenipis">Stok menipis</h2>
+      ${d.menipis.length
+        ? html`<ul class="rows">${d.menipis.map(b => html`<li><div class="row">
+            <span class="row-main"><span class="row-name">${b.nama}</span><span class="row-sub">Minimum ${jumlah(b.stok_minimum, b.satuan_dasar)}</span></span>
+            <span class="row-side"><span class="num">${jumlah(b.stok, b.satuan_dasar)}</span>${pillStatus(b.status)}</span>
+          </div></li>`)}</ul>`
+        : html`<p class="muted">Semua stok di atas batas minimum.</p>`}
+    </section>
+  </div>`);
+}
+
+/* ---------- Kasir: daftar dan scan (keranjang menyusul di tahap 2) ---------- */
+function layarKasir(el) {
+  isi(el, html`
+    <div class="field">
+      <label for="cari">Scan atau cari barang</label>
+      <div class="search">${ic('cari')}<input id="cari" type="search" autocomplete="off" enterkeyhint="search"></div>
+    </div>
+    <div id="tidakAda"></div>
+    <div class="card" id="daftar">${kerangka(3)}</div>`);
+  const cari = $('#cari', el);
+  const daftar = $('#daftar', el);
+  const tidakAda = $('#tidakAda', el);
+  cari.focus();
+
+  const tampil = () => {
+    const hasil = saring(S.barang, cari.value);
+    if (hasil.length) isi(daftar, html`<ul class="rows">${hasil.map(barisBarang)}</ul>`);
+    else if (S.barang.length) isi(daftar, html`<p class="muted">Tidak ada barang dengan nama itu.</p>`);
+    else if (S.pengguna.peran === 'pemilik') {
+      isi(daftar, html`<div class="empty"><p>Belum ada barang.</p><button type="button" class="btn btn-secondary" data-go="barang">Tambah Barang</button></div>`);
+    } else isi(daftar, html`<p class="muted">Belum ada barang. Minta pemilik mengisi data barang.</p>`);
+  };
+  muatBarang().then(tampil, e => gagalMuat(daftar, e, () => buka('kasir')));
+
+  cari.addEventListener('input', () => { isi(tidakAda); if (S.barang) tampil(); });
+  // Scanner mode keyboard mengetik kode lalu Enter.
+  cari.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || !S.barang) return;
+    e.preventDefault();
+    const kode = cari.value.trim();
+    const b = kode && cariBarcode(kode);
+    if (!b && !/^\d{4,}$/.test(kode)) return;
+    cari.value = '';
+    tampil();
+    if (b) {
+      isi(tidakAda);
+      const r = $(`[data-id="${CSS.escape(b.id)}"]`, daftar);
+      r.classList.remove('flash');
+      void r.offsetWidth;
+      r.classList.add('flash');
+      r.scrollIntoView({ block: 'nearest' });
+    } else {
+      isi(tidakAda, html`<div class="notice notice-bad" role="alert" style="margin-bottom:var(--gap)">
+        <p>Barcode ${kode} tidak ada di data barang.</p>
+        <button type="button" class="btn btn-neutral" data-nama>Cari dengan nama</button></div>`);
+    }
+    cari.focus();
+  });
+  tidakAda.addEventListener('click', e => {
+    if (!e.target.closest('[data-nama]')) return;
+    isi(tidakAda);
+    cari.focus();
+  });
+}
+
+/* ---------- Hitung stok: uji foto barcode (simpan hitungan di tahap 2) ---------- */
+function layarHitung(el) {
+  isi(el, html`<div class="stack narrow">
+    <section class="card">
+      <button type="button" class="btn btn-primary btn-block" data-foto>${ic('kamera')}<span>Foto Barcode</span></button>
+      <div class="field" style="margin:var(--space-4) 0 0">
+        <label for="cariHitung">Atau cari dengan nama</label>
+        <div class="search">${ic('cari')}<input id="cariHitung" type="search" autocomplete="off"></div>
+      </div>
+      <ul class="rows" id="hasilCari"></ul>
+    </section>
+    <div id="hasil" aria-live="polite"></div>
+    <p class="muted">Menyimpan hitungan dibuat di tahap 2. Untuk sekarang layar ini menguji apakah foto barcode terbaca di HP ini.</p>
+  </div>`);
+  const hasil = $('#hasil', el);
+  const cari = $('#cariHitung', el);
+  const hasilCari = $('#hasilCari', el);
+  const tombol = $('[data-foto]', el);
+  const pesan = (teks, jenis) => isi(hasil, html`<div class="notice notice-${jenis}" role="alert"><p>${teks}</p></div>`);
+  muatBarang().catch(e => pesan(e.message, 'bad'));
+
+  // Hanya nama dan satuan: angka stok tidak pernah tampil di layar hitung (PRD ST-2).
+  const tampilkan = (b, kode) => isi(hasil, html`<section class="card stack">
+    ${kode ? html`<p class="muted">Barcode ${kode}</p>` : ''}
+    <p class="found-name">${b.nama}</p>
+    <p>Dihitung dalam ${NAMA_SD[b.satuan_dasar]}</p></section>`);
+
+  tombol.addEventListener('click', async () => {
+    isi(hasil);
+    const foto = fotoBarcode();
+    tombol.disabled = true;
+    try {
+      const kode = await foto;
+      if (!kode) return;
+      await muatBarang();
+      const b = cariBarcode(kode);
+      b ? tampilkan(b, kode) : pesan('Barcode ' + kode + ' terbaca, tetapi belum ada di data barang.', 'warn');
+    } catch (e) {
+      pesan(e.message, 'bad');
+    } finally {
+      tombol.disabled = false;
+    }
+  });
+
+  cari.addEventListener('input', () => {
+    const q = cari.value.trim();
+    isi(hasilCari, q && S.barang ? html`${saring(S.barang, q).slice(0, 8).map(b =>
+      html`<li><button type="button" class="row" data-pilih="${b.id}"><span class="row-name">${b.nama}</span></button></li>`)}` : '');
+  });
+  hasilCari.addEventListener('click', e => {
+    const p = e.target.closest('[data-pilih]');
+    if (!p) return;
+    tampilkan(S.barang.find(b => b.id === p.dataset.pilih));
+    cari.value = '';
+    isi(hasilCari);
+  });
+}
+
+/* ---------- Data Barang (pemilik) ---------- */
+const JENIS = [['biasa', 'Biasa'], ['ecer', 'Ecer'], ['token', 'Token listrik'], ['gas', 'Gas']];
+const SD_AWAL = { biasa: 'pcs', ecer: 'gram', token: 'rupiah', gas: 'pcs' };
+
+function layarBarang(el) {
+  isi($('#aksi'), html`<button type="button" class="btn btn-primary" id="tambahBarang">${ic('tambah')}<span>Tambah Barang</span></button>`);
+  $('#tambahBarang').onclick = () => formBarang();
+  isi(el, html`
+    <div class="field">
+      <label for="cariBarang">Cari barang</label>
+      <div class="search">${ic('cari')}<input id="cariBarang" type="search" autocomplete="off"></div>
+    </div>
+    <div class="card table-card" id="tabel">${kerangka(3)}</div>`);
+  const cari = $('#cariBarang', el);
+  const tabel = $('#tabel', el);
+
+  const tampil = () => {
+    if (!S.barang.length) {
+      return isi(tabel, html`<div class="card empty"><p>Belum ada barang.</p><button type="button" class="btn btn-secondary" data-tambah>Tambah Barang</button></div>`);
+    }
+    const list = saring(S.barang, cari.value).slice().sort((a, b) => (b.aktif - a.aktif) || a.nama.localeCompare(b.nama, 'id'));
+    if (!list.length) return isi(tabel, html`<div class="card"><p class="muted">Tidak ada barang dengan nama itu.</p></div>`);
+    isi(tabel, html`<table class="table">
+      <thead><tr><th>Barang</th><th>Jenis</th><th class="r">Harga jual</th><th class="r">Modal</th><th class="r">Stok</th><th>Status</th></tr></thead>
+      <tbody>${list.map(b => {
+        const s0 = b.satuan[0];
+        return html`<tr data-id="${b.id}">
+          <td class="c-name"><button type="button" class="name-btn">${b.nama}</button><span class="sub">${b.kategori || teksSatuan(b)}</span></td>
+          <td class="c-hide">${JENIS.find(j => j[0] === b.jenis)[1]}</td>
+          <td class="r" data-l="Harga jual">${s0 ? rp(s0.harga) + ' / ' + s0.nama : ''}</td>
+          <td class="r" data-l="Modal">${rp(b.modal) + ' / ' + NAMA_SD[b.satuan_dasar]}</td>
+          <td class="r" data-l="Stok">${jumlah(b.stok, b.satuan_dasar)}</td>
+          <td class="c-status">${b.aktif ? pillStatus(b.status) : pill('Nonaktif', 'off')}</td>
+        </tr>`;
+      })}</tbody></table>`);
+  };
+
+  muatBarang().then(tampil, e => gagalMuat(tabel, e, () => buka('barang')));
+  cari.addEventListener('input', () => S.barang && tampil());
+  tabel.addEventListener('click', e => {
+    if (e.target.closest('[data-tambah]')) return formBarang();
+    const tr = e.target.closest('tr[data-id]');
+    if (tr) formBarang(S.barang.find(b => b.id === tr.dataset.id));
+  });
+}
+
+function formBarang(b) {
+  const baru = !b;
+  b = b || { nama: '', jenis: 'biasa', kategori: '', satuan_dasar: 'pcs', stok_minimum: '', modal: '', batas_susut: '', id_pasangan: '', aktif: true, stok: 0,
+    satuan: [{ nama: 'pcs', isi: 1, harga: '', barcode: '' }] };
+  const kategori = [...new Set(S.barang.map(x => x.kategori).filter(Boolean))].sort();
+  const gas = S.barang.filter(x => x.jenis === 'gas' && x.id !== b.id);
+  let nomor = 0;
+  const barisSatuan = s => {
+    const i = nomor++;
+    return html`<div class="satuan" data-sid="${s.id || ''}">
+      <div class="satuan-head"><span class="label">Satuan jual</span><button type="button" class="link-danger" data-hapus-satuan>Hapus satuan</button></div>
+      <div class="grid2">
+        <div class="field"><label for="sn${i}">Nama satuan</label><input id="sn${i}" data-f="nama" value="${s.nama}" autocomplete="off"></div>
+        <div class="field"><label for="si${i}">Isi</label><div class="affix"><input id="si${i}" data-f="isi" inputmode="numeric" value="${s.isi}"><span data-sd></span></div></div>
+      </div>
+      <div class="field"><label for="sh${i}">Harga jual</label><div class="affix"><span>Rp</span><input id="sh${i}" data-f="harga" inputmode="numeric" value="${s.harga}"></div></div>
+      <div class="field" style="margin:0">
+        <label for="sb${i}">Barcode</label>
+        <div class="with-btn"><input id="sb${i}" data-f="barcode" value="${s.barcode}" autocomplete="off"><button type="button" class="icon-btn" data-foto aria-label="Foto barcode">${ic('kamera')}</button></div>
+        <p class="err" data-err-barcode></p>
+      </div>
+    </div>`;
+  };
+
+  const d = dialog(baru ? 'Tambah barang' : 'Ubah barang', html`<form novalidate>
+    <div class="field"><label for="fNama">Nama barang</label><input id="fNama" name="nama" value="${b.nama}" autocomplete="off"><p class="err" data-err="nama"></p></div>
+    <fieldset class="field"><legend>Jenis</legend><div class="seg">${JENIS.map(([v, t]) =>
+      html`<label><input type="radio" name="jenis" value="${v}" ${b.jenis === v ? 'checked' : ''}><span>${t}</span></label>`)}</div></fieldset>
+    <div class="grid2">
+      <div class="field"><label for="fKat">Kategori</label><input id="fKat" name="kategori" list="dlKat" value="${b.kategori}" autocomplete="off">
+        <datalist id="dlKat">${kategori.map(k => html`<option value="${k}">`)}</datalist></div>
+      <div class="field"><label for="fSd">Satuan dasar</label><select id="fSd" name="satuan_dasar" ${!baru && b.stok ? 'disabled' : ''}>${Object.keys(NAMA_SD).map(v =>
+        html`<option value="${v}" ${b.satuan_dasar === v ? 'selected' : ''}>${v}</option>`)}</select></div>
+    </div>
+    <div class="grid2">
+      <div class="field"><label for="fMin">Stok minimum</label><div class="affix"><input id="fMin" name="stok_minimum" inputmode="numeric" value="${b.stok_minimum}"><span data-sd></span></div></div>
+      <div class="field"><label for="fModal">Modal per <span data-sd></span></label><div class="affix"><span>Rp</span><input id="fModal" name="modal" inputmode="numeric" value="${b.modal}"></div></div>
+    </div>
+    <div class="field" data-untuk="ecer"><label for="fSusut">Batas susut tiap hitung</label>
+      <div class="affix"><input id="fSusut" name="batas_susut" inputmode="numeric" value="${b.batas_susut || ''}"><span data-sd></span></div>
+      <p class="hint">Selisih sampai batas ini otomatis diberi alasan susut, tetap menunggu persetujuan.</p></div>
+    <div class="field" data-untuk="gas"><label for="fPas">Pasangan tabung</label>
+      <select id="fPas" name="id_pasangan"><option value="">Tidak ada</option>${gas.map(g =>
+        html`<option value="${g.id}" ${b.id_pasangan === g.id ? 'selected' : ''}>${g.nama}</option>`)}</select>
+      <p class="hint">Untuk gas isi, pilih tabung kosong yang ukurannya sama.</p></div>
+    <p class="hint" style="margin-bottom:var(--space-3)">Isi satuan jual dihitung dalam satuan dasar, misalnya 1 dus isi 40 pcs.</p>
+    <div id="daftarSatuan">${b.satuan.map(barisSatuan)}</div>
+    <button type="button" class="btn btn-secondary btn-block" data-tambah-satuan style="margin-bottom:var(--space-4)">${ic('tambah')}<span>Tambah satuan</span></button>
+    ${baru ? '' : html`<p class="hint">Stok sekarang ${jumlah(b.stok, b.satuan_dasar)}. Stok berubah lewat hitung stok dan barang masuk, tidak diketik di sini.</p>
+      <label class="check"><input type="checkbox" name="aktif" ${b.aktif ? 'checked' : ''}> Masih dijual</label>`}
+    <div class="form-actions"><p class="notice notice-bad form-error" role="alert"></p><button type="button" class="btn btn-neutral" data-close>Batal</button><button type="submit" class="btn btn-primary">Simpan Barang</button></div>
+  </form>`);
+
+  const form = $('form', d);
+  const wadah = $('#daftarSatuan', d);
+  const perbarui = gantiJenis => {
+    if (gantiJenis && !form.satuan_dasar.disabled) form.satuan_dasar.value = SD_AWAL[form.jenis.value];
+    $$('[data-untuk]', d).forEach(x => { x.hidden = x.dataset.untuk !== form.jenis.value; });
+    $$('[data-sd]', d).forEach(x => { x.textContent = NAMA_SD[form.satuan_dasar.value]; });
+    const baris = $$('.satuan', wadah);
+    baris.forEach(r => { $('[data-hapus-satuan]', r).hidden = baris.length === 1; });
+  };
+  perbarui();
+  if (baru) form.nama.focus();
+
+  form.addEventListener('change', e => perbarui(e.target.name === 'jenis'));
+  d.addEventListener('click', e => {
+    if (e.target.closest('[data-tambah-satuan]')) {
+      wadah.append(barisSatuan({ nama: '', isi: '', harga: '', barcode: '' }));
+      perbarui();
+      return $('.satuan:last-child input', wadah).focus();
+    }
+    const h = e.target.closest('[data-hapus-satuan]');
+    if (h) {
+      h.closest('.satuan').remove();
+      return perbarui();
+    }
+    const f = e.target.closest('[data-foto]');
+    if (f) {
+      const r = f.closest('.satuan');
+      const err = $('[data-err-barcode]', r);
+      err.textContent = '';
+      fotoBarcode().then(kode => { if (kode) $('[data-f="barcode"]', r).value = kode; }, x => { err.textContent = x.message; });
+    }
+  });
+
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const galat = $('.form-error', d);
+    galat.textContent = '';
+    $('[data-err="nama"]', d).textContent = '';
+    const nilai = (r, f) => $(`[data-f="${f}"]`, r).value.trim();
+    const data = {
+      id: b.id,
+      nama: form.nama.value.trim(),
+      jenis: form.jenis.value,
+      kategori: form.kategori.value.trim(),
+      satuan_dasar: form.satuan_dasar.value,
+      stok_minimum: digit(form.stok_minimum.value),
+      modal: digit(form.modal.value), // rupiah bulat; titik ribuan diabaikan
+      batas_susut: digit(form.batas_susut.value),
+      id_pasangan: form.id_pasangan.value,
+      aktif: baru ? true : form.aktif.checked,
+      satuan: $$('.satuan', wadah).map(r => ({ id: r.dataset.sid, nama: nilai(r, 'nama'), isi: digit(nilai(r, 'isi')), harga: digit(nilai(r, 'harga')), barcode: nilai(r, 'barcode') })),
+    };
+    if (!data.nama) {
+      $('[data-err="nama"]', d).textContent = 'Isi nama barang.';
+      return form.nama.focus();
+    }
+    const simpan = $('[type="submit"]', d);
+    simpan.disabled = true;
+    simpan.textContent = 'Menyimpan…';
+    try {
+      S.barang = await api('barangSimpan', data);
+      d.close();
+      kabar('Barang tersimpan.');
+      buka(S.layar);
+    } catch (x) {
+      galat.textContent = x.message;
+      simpan.disabled = false;
+      simpan.textContent = 'Simpan Barang';
+    }
+  });
+}
+
+/* ---------- Pengguna (pemilik) ---------- */
+async function layarPengguna(el) {
+  isi($('#aksi'), html`<button type="button" class="btn btn-primary" id="tambahPengguna">${ic('tambah')}<span>Tambah Pengguna</span></button>`);
+  isi(el, kerangka(2));
+  let list;
+  try {
+    list = await api('penggunaList');
+  } catch (e) {
+    return gagalMuat(el, e, () => buka('pengguna'));
+  }
+  const gambar = () => isi(el, html`<div class="card narrow"><ul class="rows">${list.map(u => html`<li><button type="button" class="row" data-uid="${u.id}">
+      <span class="row-main"><span class="row-name">${u.nama}</span><span class="row-sub">${(u.peran === 'pemilik' ? 'Pemilik' : 'Penjaga') + (u.id === S.pengguna.id ? ', akun Anda' : '')}</span></span>
+      <span class="row-side">${u.terkunci ? pill('Terkunci', 'bad') : ''}${u.aktif ? pill('Aktif', 'ok') : pill('Nonaktif', 'off')}</span>
+    </button></li>`)}</ul></div>`);
+  const setelah = baru => { list = baru; gambar(); };
+  gambar();
+  $('#tambahPengguna').onclick = () => formPengguna(null, setelah);
+  el.addEventListener('click', e => {
+    const r = e.target.closest('[data-uid]');
+    if (r) formPengguna(list.find(u => u.id === r.dataset.uid), setelah);
+  });
+}
+
+function formPengguna(u, setelah) {
+  const baru = !u;
+  u = u || { nama: '', peran: 'penjaga', aktif: true };
+  const d = dialog(baru ? 'Tambah pengguna' : 'Ubah pengguna', html`<form novalidate>
+    <div class="field"><label for="pNama">Nama</label><input id="pNama" name="nama" value="${u.nama}" autocomplete="off"><p class="hint">Nama ini dipilih saat masuk.</p></div>
+    <fieldset class="field"><legend>Peran</legend><div class="seg">${[['penjaga', 'Penjaga'], ['pemilik', 'Pemilik']].map(([v, t]) =>
+      html`<label><input type="radio" name="peran" value="${v}" ${u.peran === v ? 'checked' : ''}><span>${t}</span></label>`)}</div>
+      <p class="hint">Penjaga tidak melihat harga modal, angka stok, dan laba.</p></fieldset>
+    <div class="field"><label for="pPin">${baru ? 'PIN 6 angka' : 'PIN baru'}</label>
+      <input id="pPin" name="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password">
+      <p class="hint">${baru ? 'Berikan PIN ini langsung kepada orangnya.' : 'Kosongkan jika PIN tidak diganti.'}</p>
+      <p class="err" data-err="pin"></p></div>
+    ${baru ? '' : html`<label class="check"><input type="checkbox" name="aktif" ${u.aktif ? 'checked' : ''}> Boleh masuk</label>`}
+    <div class="form-actions"><p class="notice notice-bad form-error" role="alert"></p><button type="button" class="btn btn-neutral" data-close>Batal</button><button type="submit" class="btn btn-primary">Simpan Pengguna</button></div>
+  </form>`);
+  const form = $('form', d);
+  if (baru) form.nama.focus();
+
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const galat = $('.form-error', d);
+    const salahPin = $('[data-err="pin"]', d);
+    galat.textContent = '';
+    salahPin.textContent = '';
+    const data = { id: u.id, nama: form.nama.value.trim(), peran: form.peran.value, pin: form.pin.value.trim(), aktif: baru ? true : form.aktif.checked };
+    if ((baru || data.pin) && !/^\d{6}$/.test(data.pin)) {
+      salahPin.textContent = 'PIN harus 6 angka.';
+      return form.pin.focus();
+    }
+    const simpan = $('[type="submit"]', d);
+    simpan.disabled = true;
+    simpan.textContent = 'Menyimpan…';
+    try {
+      const list = await api('penggunaSimpan', data);
+      d.close();
+      // Mengubah PIN, peran, atau status akun sendiri mengakhiri sesi ini di server.
+      if (u.id === S.pengguna.id && (data.pin || data.peran !== u.peran || !data.aktif)) {
+        return layarMasuk(data.pin ? 'PIN diganti. Masuk lagi dengan PIN baru.' : 'Akun Anda diubah. Masuk lagi.');
+      }
+      kabar('Pengguna tersimpan.');
+      setelah(list);
+    } catch (x) {
+      galat.textContent = x.message;
+      simpan.disabled = false;
+      simpan.textContent = 'Simpan Pengguna';
+    }
+  });
+}
+
+/* ---------- Menu yang dibuat di tahap berikutnya ---------- */
+function layarNanti(el, k) {
+  isi(el, html`<div class="card narrow"><p>${MENU[k].nanti}</p></div>`);
+}
+
+const LAYAR = { beranda: layarBeranda, kasir: layarKasir, hitung: layarHitung, barang: layarBarang, pengguna: layarPengguna };
+
+/* ---------- Mulai ---------- */
+try {
+  const s = JSON.parse(sessionStorage.getItem(KUNCI_SESI) || 'null');
+  if (s && s.token) Object.assign(S, { token: s.token, pengguna: s.pengguna, warung: s.warung || S.warung });
+} catch (e) {}
+S.token ? layarAplikasi() : layarMasuk();
+})();
+</script>
