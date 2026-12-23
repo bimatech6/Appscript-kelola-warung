@@ -17,6 +17,8 @@ function api(req) {
       barangSimpan: [P, barangSimpan_],
       penggunaList: [P, penggunaList_],
       penggunaSimpan: [P, penggunaSimpan_],
+      // Alamat /exec deployment yang sedang dibuka, untuk QR di layar Pengaturan.
+      alamatAplikasi: [P, () => ScriptApp.getService().getUrl()],
     };
     if (!Object.prototype.hasOwnProperty.call(daftar, req.action)) throw new Error('Permintaan tidak dikenal.');
     const [peran, fn] = daftar[req.action];

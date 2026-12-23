@@ -39,7 +39,8 @@ test('penjaga tidak menerima stok, modal, atau susut (ST-2)', () => {
 });
 
 test('menu pemilik ditolak di server untuk penjaga', () => {
-  ['beranda', 'barangSimpan', 'penggunaList', 'penggunaSimpan'].forEach(a => gagal(penjaga, a, {}, /hanya untuk pemilik/));
+  ['beranda', 'barangSimpan', 'penggunaList', 'penggunaSimpan', 'alamatAplikasi'].forEach(a => gagal(penjaga, a, {}, /hanya untuk pemilik/));
+  assert.equal(api(pemilik, 'alamatAplikasi'), 'http://localhost:5173/');
   assert.equal(gagal('token-palsu', 'barangList', {}, /Sesi berakhir/).sesiHabis, true);
   gagal(null, 'constructor', {}, /tidak dikenal/);
 });

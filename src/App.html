@@ -846,12 +846,44 @@ function formPengguna(u, setelah) {
   });
 }
 
+/* ---------- Pengaturan (pemilik): QR alamat aplikasi untuk HP penjaga ---------- */
+// Dimuat dari CDN saat layar dibuka, seperti pembaca barcode cadangan. QR dibuat di browser, alamat tidak dikirim ke mana pun.
+const PEMBUAT_QR = 'https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/+esm';
+
+async function layarPengaturan(el) {
+  isi(el, kerangka(1));
+  let alamat, qrcode;
+  try {
+    [alamat, qrcode] = await Promise.all([
+      api('alamatAplikasi'),
+      import(PEMBUAT_QR).then(m => m.default, () => { throw new Error('Pembuat QR tidak bisa dimuat. Periksa internet, lalu coba lagi.'); }),
+    ]);
+    if (!alamat) throw new Error('Alamat aplikasi belum ada. Terapkan dulu sebagai aplikasi web.');
+  } catch (e) {
+    return gagalMuat(el, e, () => buka('pengaturan'));
+  }
+  const qr = qrcode(0, 'M');
+  qr.addData(alamat);
+  qr.make();
+  const gambar = qr.createDataURL(10, 4);
+  isi(el, html`<div class="stack narrow">
+    <section class="card stack">
+      <h2 class="card-title">QR alamat aplikasi</h2>
+      <img class="qr" src="${gambar}" alt="QR alamat aplikasi warung">
+      <p class="muted">Pindai dengan kamera HP penjaga, lalu buka di Chrome. QR ini bisa dicetak dan ditempel di dekat meja kasir.</p>
+      <p class="qr-alamat">${alamat}</p>
+      <a class="btn btn-secondary btn-block" href="${gambar}" download="qr-aplikasi-warung.gif">Unduh QR</a>
+    </section>
+    <div class="card"><p>${MENU.pengaturan.nanti}</p></div>
+  </div>`);
+}
+
 /* ---------- Menu yang dibuat di tahap berikutnya ---------- */
 function layarNanti(el, k) {
   isi(el, html`<div class="card narrow"><p>${MENU[k].nanti}</p></div>`);
 }
 
-const LAYAR = { beranda: layarBeranda, kasir: layarKasir, hitung: layarHitung, barang: layarBarang, pengguna: layarPengguna };
+const LAYAR = { beranda: layarBeranda, kasir: layarKasir, hitung: layarHitung, barang: layarBarang, pengguna: layarPengguna, pengaturan: layarPengaturan };
 
 /* ---------- Mulai ---------- */
 try {

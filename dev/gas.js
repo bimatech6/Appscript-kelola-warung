@@ -99,6 +99,7 @@ function muat() {
       },
     },
     Session: { getActiveUser: () => ({ getEmail: () => (ctx.__editor ? 'pemilik@contoh.test' : '') }) },
+    ScriptApp: { getService: () => ({ getUrl: () => 'http://localhost:5173/' }) },
     Logger: { log: () => {} },
   });
   vm.createContext(ctx);

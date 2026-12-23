@@ -88,7 +88,7 @@ svg.ic { flex: none; width: 20px; height: 20px; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
   min-height: 48px; padding: 0 var(--space-5);
-  border: 1px solid transparent; border-radius: var(--radius-md);
+  border: 1px solid transparent; border-radius: var(--radius-md); text-decoration: none;
   font-weight: 600; font-size: var(--fs-body); white-space: nowrap;
 }
 .btn:disabled { cursor: progress; opacity: .7; }
@@ -374,6 +374,8 @@ dialog.sheet::backdrop { background: var(--scrim); }
 
 .stack { display: grid; gap: var(--gap); align-content: start; }
 .found-name { font-size: var(--fs-stat); font-weight: 700; line-height: 1.2; }
+.qr { display: block; width: min(100%, 280px); height: auto; margin: 0 auto; image-rendering: pixelated; }
+.qr-alamat { font-size: var(--fs-note); overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: no-preference) {
   dialog.sheet[open] { animation: naik 200ms ease-out; }

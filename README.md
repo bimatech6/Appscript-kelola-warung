@@ -61,3 +61,4 @@ Jika PIN pemilik lupa, isi lagi properti `PIN_AWAL` lalu jalankan `setup`. Karen
 - Rail menu di layar 768–1.199 px dibuat 88 px, bukan 72 px seperti di DESIGN.md, karena label "Persetujuan" 12 px tidak muat.
 - Modal disimpan dalam rupiah bulat per satuan dasar (aturan CLAUDE.md). Untuk barang ecer per gram, misalnya Rp12.500/kg, modal per gram menjadi Rp13 dan sedikit membulat.
 - Chrome Android membaca barcode dengan pembaca bawaannya. Browser lain memuat pembaca cadangan dari cdn.jsdelivr.net saat pertama dipakai.
+- Menu Pengaturan (pemilik) menampilkan QR alamat aplikasi untuk dibuka di HP penjaga. Pembuat QR juga dimuat dari cdn.jsdelivr.net; QR dibuat di browser.
